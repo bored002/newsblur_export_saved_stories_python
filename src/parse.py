@@ -1,4 +1,5 @@
 import json
+import html
 import logging
 from logging import getLogger
 from os.path import abspath
@@ -10,9 +11,6 @@ import datetime
 import sys
 import os
 import inspect
-import networkx as nx 
-import matplotlib.pyplot as plt
-import plotly.graph_objects as go # New import for generating Sankey diagrams
 
 config_path = "config.yaml"
 
@@ -126,160 +124,65 @@ class Content_Parser(object):
         return False
 
   @staticmethod
-  def generate_network_graph(origin_distribution_df, graph_image_path):
-    print("Attempting to create network graph for origin distribution...")
-    try:
+  def render_dashboard_html(template, delta_stories, total_stories, duplicate_stories, origin_distribution_df=None, updated_at=None):
+    feeds = []
+    if origin_distribution_df is not None:
         if not isinstance(origin_distribution_df, pandas.Series):
             raise TypeError("Expected pandas Series for origin distribution.")
-            
-        G = nx.Graph()
-        G.add_node("Saved Stories", size=2000, color='red')
-        
-        origin_counts = origin_distribution_df
-        total_count = origin_counts.sum()
-        
-        for origin, count in origin_counts.items():
-            node_size = 500 + (count / total_count) * 2000
-            G.add_node(origin, size=node_size)
-            G.add_edge("Saved Stories", origin)
-        
-        plt.figure(figsize=(10, 10))
-        pos = nx.spring_layout(G, k=0.5, iterations=50)
-        
-        node_sizes = [G.nodes[node]['size'] for node in G.nodes]
-        node_colors = ['red' if node == "Saved Stories" else 'skyblue' for node in G.nodes]
-        
-        nx.draw_networkx_nodes(G, pos, node_size=node_sizes, node_color=node_colors)
-        nx.draw_networkx_edges(G, pos, edge_color='gray')
-        
-        labels = {node: f"{node}\n({origin_counts.get(node, '')})" for node in G.nodes}
-        labels["Saved Stories"] = "Saved Stories"
-        nx.draw_networkx_labels(G, pos, labels, font_size=10, font_weight='bold')
-        
-        plt.title("Saved Article Origin Network", size=16)
-        plt.axis('off')
-        plt.savefig(graph_image_path, bbox_inches='tight')
-        plt.close()
-        
-        print(f"Successfully generated network graph at: {graph_image_path}")
-        return True
+        for origin, count in origin_distribution_df.items():
+            count = int(count)
+            if count < 0:
+                raise ValueError("Feed story counts must not be negative.")
+            feeds.append({"origin": str(origin), "count": count})
+        feeds.sort(key=lambda feed: (-feed["count"], feed["origin"].casefold()))
 
-    except Exception as e:
-        print(f"Error generating network graph: {e}")
-        return False
-        
-  @staticmethod
-  def generate_sankey_graph(origin_distribution_df, sankey_image_path):
-    print("Attempting to create Sankey graph for origin distribution...")
-    try:
-        if not isinstance(origin_distribution_df, pandas.Series):
-            raise TypeError("Expected pandas Series for origin distribution.")
+    total_stories = int(total_stories)
+    duplicate_stories = int(duplicate_stories)
+    delta_stories = int(delta_stories)
+    if total_stories < 0 or duplicate_stories < 0:
+        raise ValueError("Total and duplicate story counts must not be negative.")
 
-        labels = ["Saved Stories"] + list(origin_distribution_df.index)
-        source_indices = [0] * len(origin_distribution_df)
-        target_indices = list(range(1, len(labels)))
-        values = list(origin_distribution_df.values)
+    updated = updated_at or datetime.datetime.now().astimezone()
+    if isinstance(updated, datetime.datetime):
+        updated_iso = updated.isoformat(timespec="seconds")
+        updated_display = updated.strftime("%b %d, %Y at %H:%M %Z")
+    else:
+        updated_iso = str(updated)
+        updated_display = str(updated)
 
-        fig = go.Figure(data=[go.Sankey(
-            node=dict(
-                pad=15,
-                thickness=20,
-                line=dict(color="black", width=0.5),
-                label=labels,
-                color="blue"
-            ),
-            link=dict(
-                source=source_indices,
-                target=target_indices,
-                value=values
-            )
-        )])
-        
-        fig.update_layout(title_text="Saved Article Origin Distribution", font_size=10)
-        fig.write_image(sankey_image_path, scale=2)
-        
-        if os.path.exists(sankey_image_path):
-            print(f"Successfully generated and saved Sankey graph at: {sankey_image_path}")
-            return True
-        else:
-            print(f"Failed to save Sankey graph at: {sankey_image_path}")
-            return False
-
-    except Exception as e:
-        print(f"Error generating Sankey graph: {e}")
-        return False
+    dashboard_data = {
+        "delta": delta_stories,
+        "total": total_stories,
+        "duplicates": duplicate_stories,
+        "updated": updated_iso,
+        "feeds": feeds,
+    }
+    serialized_data = json.dumps(dashboard_data, ensure_ascii=False, separators=(",", ":"))
+    serialized_data = serialized_data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    rendered = template.replace("__DASHBOARD_DATA__", serialized_data)
+    rendered = rendered.replace("__UPDATED_AT__", html.escape(updated_display))
+    if "__DASHBOARD_DATA__" in rendered or "__UPDATED_AT__" in rendered:
+        raise ValueError("Dashboard template contains an unresolved placeholder.")
+    return rendered
 
   @staticmethod
-  def update_markdown_dashboard(delta_stories, total_stories, duplicate_stories, origin_distribution_df=None):
+  def update_html_dashboard(delta_stories, total_stories, duplicate_stories, origin_distribution_df=None):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     parent_dir = os.path.dirname(script_dir)
-    md_filepath = os.path.join(parent_dir, "index.md")
-    
-    assets_dir = os.path.join(parent_dir, "assets")
-    if not os.path.exists(assets_dir):
-        os.makedirs(assets_dir)
-    graph_image_path = os.path.join(assets_dir, "origin_network_graph.png")
-    markdown_image_path = "assets/origin_network_graph.png"
-    sankey_image_path = os.path.join(assets_dir, "origin_sankey_graph.png")
-    markdown_sankey_path = "assets/origin_sankey_graph.png"
- 
-    try:
-        # Generate both graphs first
-        network_graph_success = Content_Parser.generate_network_graph(origin_distribution_df, graph_image_path)
-        sankey_graph_success = Content_Parser.generate_sankey_graph(origin_distribution_df, sankey_image_path)
-        
-        # Build the complete new content string from scratch
-        timestamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        
-        new_content = "# Saved Stories Dashboard\n\n"
-        new_content += "Summaries Data. Tests Webpage visualisations\n\n"
-        new_content += "## Representation:\n"
-        new_content += "  **Data**\n"
-        new_content += f"- Delta of Stories: {delta_stories}\n"
-        new_content += f"- Total Count of Stories: {total_stories}\n"
-        new_content += f"- Duplicate Stories Count: {duplicate_stories}\n"
-        new_content += f"- Last Updated: {timestamp}\n"
-        new_content += "\n"
-        new_content += "  **Graphs**\n"
-        
-        if network_graph_success:
-            new_content += f"![Saved Article Origin Distribution Network Graph]({markdown_image_path})\n"
-        
-        if sankey_graph_success:
-            new_content += f"![Saved Article Origin Distribution Sankey Graph]({markdown_sankey_path})\n"
-        
-        new_content += "\n"
-        
-        new_content += "## Installation\n"
-        new_content += "```bash\n"
-        new_content += "git clone [https://github.com/bored002/newsblur_export_saved_stories_python.git](https://github.com/bored002/newsblur_export_saved_stories_python.git)\n"
-        new_content += "cd newsblur_export_saved_stories_python\n"
-        new_content += "```\n"
-
-        # Append the new data table at the end
-        if origin_distribution_df is not None:
-            df_for_markdown = origin_distribution_df.reset_index()
-            df_for_markdown.columns = ['origin', 'count']
-            df_markdown = df_for_markdown.to_markdown(index=False)
-            
-            new_content += f"\n\n## Saved Article Origin Distribution\n"
-            new_content += df_markdown
-            new_content += "\n"
-
-        # Write the complete, new content back to the file
-        with open(md_filepath, 'w', encoding='utf-8') as f:
-            f.write(new_content)
-        
-        print(f"Successfully updated '{md_filepath}' with all data, graphs, and timestamp.")
-
-        with open(md_filepath, 'r', encoding='utf-8') as f:
-            content = f.read()
-        print("\n--- Updated Markdown Content Validation ---\n") 
-        print(content)
-        print("\n--- End of Updated Markdown Content ---\n")
-        
-    except Exception as e:
-        print(f"An error occurred while updating the Markdown file: {e}")
+    template_path = os.path.join(parent_dir, "templates", "dashboard.html")
+    html_filepath = os.path.join(parent_dir, "index.html")
+    with open(template_path, "r", encoding="utf-8") as template_file:
+        template = template_file.read()
+    rendered_html = Content_Parser.render_dashboard_html(
+        template,
+        delta_stories,
+        total_stories,
+        duplicate_stories,
+        origin_distribution_df,
+    )
+    with open(html_filepath, "w", encoding="utf-8") as html_file:
+        html_file.write(rendered_html)
+    print(f"Successfully generated interactive dashboard at '{html_filepath}'.")
   
   @staticmethod
   def dataframe_to_csv(data_frame, filename_prefix, index_column=False):

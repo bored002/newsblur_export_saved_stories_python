@@ -98,7 +98,7 @@ if __name__ == "__main__":
         print(f'Updating interactive dashboard with delta stories, total stories and duplicate stories')
         print(f"Aggegation Dataframe: {aggregation_dataframe}")
         print(f":*******************************")
-        parse.Content_Parser().update_html_dashboard((current_number_of_stories-previous_number_of_stories), current_number_of_stories, duplicateRowsDF.shape[0], aggregation_dataframe)
+        parse.Content_Parser().update_html_dashboard((current_number_of_stories-previous_number_of_stories), current_number_of_stories, duplicateRowsDF.shape[0], aggregation_dataframe, saved_stories_dataframe)
     except Exception as general_e:
         print(f"Exception Caught: {general_e}")
     print()

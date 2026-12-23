@@ -24,6 +24,11 @@ class DashboardRenderingTests(unittest.TestCase):
             total_stories=42,
             duplicate_stories=2,
             origin_distribution_df=feeds,
+            saved_stories_df=pandas.DataFrame([
+                {"origin": "Example feed", "tags": ["python", "ai"]},
+                {"origin": "Example feed", "tags": ["python"]},
+                {"origin": "Another feed", "tags": ["python", "news"]},
+            ]),
             updated_at=datetime.datetime(2025, 1, 2, 3, 4, tzinfo=datetime.timezone.utc),
         )
 
@@ -49,11 +54,24 @@ class DashboardRenderingTests(unittest.TestCase):
         data = self.get_embedded_data(rendered)
         self.assertEqual(
             set(data),
-            {"delta", "total", "duplicates", "updated", "feeds"},
+            {"delta", "total", "duplicates", "updated", "feeds", "graphs"},
         )
         self.assertEqual(data["feeds"][0], {"origin": feed_name, "count": 8})
         self.assertEqual(data["feeds"][1], {"origin": "Example feed", "count": 4})
         self.assertEqual((data["delta"], data["total"], data["duplicates"]), (3, 42, 2))
+        self.assertEqual(
+            data["graphs"]["sankey"]["links"],
+            [
+                {"source": "origin:Example feed", "target": "tag:python", "value": 2},
+                {"source": "origin:Another feed", "target": "tag:news", "value": 1},
+                {"source": "origin:Another feed", "target": "tag:python", "value": 1},
+                {"source": "origin:Example feed", "target": "tag:ai", "value": 1},
+            ],
+        )
+        self.assertEqual(
+            data["graphs"]["network"]["edges"],
+            [{"source": "Example feed", "target": "Another feed", "weight": 1}],
+        )
 
     def test_renders_without_feed_data(self):
         rendered = Content_Parser.render_dashboard_html(
@@ -64,6 +82,10 @@ class DashboardRenderingTests(unittest.TestCase):
         )
 
         self.assertEqual(self.get_embedded_data(rendered)["feeds"], [])
+        self.assertEqual(
+            self.get_embedded_data(rendered)["graphs"],
+            {"sankey": {"nodes": [], "links": []}, "network": {"nodes": [], "edges": []}},
+        )
         self.assertNotIn("__DASHBOARD_DATA__", rendered)
         self.assertNotIn("__UPDATED_AT__", rendered)
 

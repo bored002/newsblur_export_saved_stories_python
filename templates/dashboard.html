@@ -223,6 +223,28 @@
     .legend-swatch { width: 9px; height: 9px; border-radius: 3px; }
     .legend-name { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
     .legend-count { font-variant-numeric: tabular-nums; font-weight: 650; }
+    .graph-area { min-height: 330px; padding: 8px 2px 2px; }
+    .graph-svg { display: block; width: 100%; min-height: 300px; overflow: visible; }
+    .graph-node-origin { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
+    .graph-node-tag { fill: #13a88a; stroke: var(--surface); stroke-width: 2; }
+    .graph-label { fill: var(--text); font-size: 11px; }
+    .graph-sankey-link { fill: none; stroke: #7a7bd4; stroke-opacity: .34; }
+    .graph-network-edge { stroke: var(--line); stroke-opacity: .82; }
+    .graph-network-circle { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
+    .graph-network-label { fill: var(--text); font-size: 10px; text-anchor: middle; }
+    .graph-interaction { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .graph-status { min-height: 20px; margin: 0; color: var(--muted); font-size: 12px; }
+    .graph-reset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+    .graph-interactive { cursor: pointer; }
+    .graph-interactive:focus { outline: none; }
+    .graph-interactive:focus-visible { filter: drop-shadow(0 0 3px var(--accent)); }
+    .graph-muted { opacity: .14 !important; }
+    .graph-active { opacity: 1 !important; }
+    .graph-sankey-link.graph-active { stroke: var(--accent); stroke-opacity: .88; }
+    .graph-network-edge.graph-active { stroke: var(--accent); stroke-opacity: 1; }
+    .graph-network-node.graph-active .graph-network-circle { fill: #13a88a; }
+    .graph-network-node.graph-draggable { cursor: grab; }
+    .graph-network-node.graph-dragging { cursor: grabbing; }
 
     .controls { gap: 12px; margin-bottom: 14px; }
     .search-wrap { position: relative; flex: 1; max-width: 390px; }
@@ -337,6 +359,34 @@
         </div>
       </section>
 
+      <section class="panel" aria-labelledby="sankey-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="sankey-title">Origin to tag flow</h2>
+            <p class="section-subtitle">How saved stories move from feeds into tags</p>
+          </div>
+        </div>
+        <div class="graph-interaction">
+          <p class="graph-status" id="sankey-status" role="status">Hover or select a node or flow to inspect it.</p>
+          <button class="graph-reset" id="sankey-reset" type="button">Reset selection</button>
+        </div>
+        <div class="graph-area" id="sankey-area"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="network-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="network-title">Origin network</h2>
+            <p class="section-subtitle">Origins connected by shared tags</p>
+          </div>
+        </div>
+        <div class="graph-interaction">
+          <p class="graph-status" id="network-status" role="status">Select an origin to highlight its shared-tag connections; drag nodes to rearrange.</p>
+          <button class="graph-reset" id="network-reset" type="button">Reset selection</button>
+        </div>
+        <div class="graph-area" id="network-area"></div>
+      </section>
+
       <section class="panel" aria-labelledby="feeds-title">
         <div class="section-heading">
           <div>
@@ -376,9 +426,13 @@
       const chartVisual = document.getElementById("chart-visual");
       const chartLegend = document.getElementById("chart-legend");
       const feedList = document.getElementById("feed-list");
+      const sankeyArea = document.getElementById("sankey-area");
+      const networkArea = document.getElementById("network-area");
       const search = document.getElementById("feed-search");
       const sort = document.getElementById("feed-sort");
       let chartType = "bar";
+      let sankeySelection = null;
+      let networkSelection = null;
 
       document.getElementById("total-stories").textContent = number.format(data.total);
       document.getElementById("duplicate-stories").textContent = number.format(data.duplicates);
@@ -408,6 +462,460 @@
         if (className) element.className = className;
         if (text !== undefined) element.textContent = text;
         return element;
+      }
+
+      function svgElement(tag, attributes) {
+        const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        Object.entries(attributes || {}).forEach(([name, value]) => element.setAttribute(name, value));
+        return element;
+      }
+
+      function activateSvgElement(element) {
+        element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      }
+
+      function setSankeyFocus(focus) {
+        const svg = sankeyArea.querySelector("svg");
+        if (!svg) return;
+        svg.querySelectorAll(".graph-interactive").forEach(element => {
+          const kind = element.dataset.kind;
+          const key = element.dataset.key;
+          let active = true;
+          if (focus) {
+            if (focus.kind === "flow") {
+              active = (kind === "flow" && key === focus.key) ||
+                (kind === "origin" && element.dataset.key === focus.source) ||
+                (kind === "tag" && element.dataset.key === focus.target);
+            } else if (focus.kind === "origin") {
+              active = kind === "origin" && key === focus.key ||
+                kind === "flow" && element.dataset.source === focus.key;
+            } else {
+              active = kind === "tag" && key === focus.key ||
+                kind === "flow" && element.dataset.target === focus.key;
+            }
+          }
+          element.classList.toggle("graph-muted", !active);
+          element.classList.toggle("graph-active", Boolean(focus) && active);
+          element.setAttribute("aria-pressed", String(Boolean(sankeySelection && sankeySelection.kind === kind && sankeySelection.key === key)));
+        });
+      }
+
+      function connectSankeyInteraction(element, focus) {
+        element.classList.add("graph-interactive");
+        element.setAttribute("tabindex", "0");
+        element.setAttribute("role", "button");
+        element.addEventListener("pointerenter", () => setSankeyFocus(focus));
+        element.addEventListener("pointerleave", () => setSankeyFocus(sankeySelection));
+        element.addEventListener("focus", () => setSankeyFocus(focus));
+        element.addEventListener("blur", () => setSankeyFocus(sankeySelection));
+        element.addEventListener("click", () => {
+          sankeySelection = sankeySelection && sankeySelection.kind === focus.kind && sankeySelection.key === focus.key
+            ? null
+            : focus;
+          setSankeyFocus(sankeySelection);
+          const status = document.getElementById("sankey-status");
+          if (!sankeySelection) {
+            status.textContent = "Selection cleared. Hover or select a node or flow to inspect it.";
+            return;
+          }
+          if (focus.kind === "origin") {
+            const count = focus.links.reduce((sum, link) => sum + link.value, 0);
+            status.textContent = `${focus.name}: ${number.format(count)} tagged stories across ${number.format(focus.links.length)} tags.`;
+          } else if (focus.kind === "tag") {
+            const count = focus.links.reduce((sum, link) => sum + link.value, 0);
+            status.textContent = `${focus.name}: used by ${number.format(focus.links.length)} origins on ${number.format(count)} stories.`;
+          } else {
+            status.textContent = `${focus.origin} → ${focus.tag}: ${number.format(focus.value)} stories.`;
+          }
+        });
+        element.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activateSvgElement(element);
+          }
+        });
+      }
+
+      function renderSankey() {
+        sankeyArea.replaceChildren();
+        const graph = data.graphs && data.graphs.sankey;
+        if (!graph || !graph.links.length) {
+          sankeyArea.append(makeElement("p", "empty-state", "No origin and tag relationships are available."));
+          return;
+        }
+
+        const originNodes = graph.nodes.filter(node => node.type === "origin").slice(0, 10);
+        const originIds = new Set(originNodes.map(node => node.id));
+        const visibleLinks = graph.links.filter(link => originIds.has(link.source));
+        const tagValues = new Map();
+        visibleLinks.forEach(link => tagValues.set(link.target, (tagValues.get(link.target) || 0) + link.value));
+        const tagNodes = [...tagValues.entries()]
+          .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
+          .slice(0, 12)
+          .map(([id]) => graph.nodes.find(node => node.id === id))
+          .filter(Boolean);
+        const tagIds = new Set(tagNodes.map(node => node.id));
+        const links = visibleLinks.filter(link => tagIds.has(link.target));
+        if (!links.length) {
+          sankeyArea.append(makeElement("p", "empty-state", "No origin and tag relationships are available."));
+          return;
+        }
+
+        const width = 760;
+        const height = 360;
+        const svg = svgElement("svg", {
+          viewBox: `0 0 ${width} ${height}`,
+          class: "graph-svg",
+          role: "group",
+          "aria-label": "Sankey diagram of saved stories from origins to tags",
+        });
+
+        const originTotals = new Map();
+        const tagTotals = new Map();
+        links.forEach(link => {
+          originTotals.set(link.source, (originTotals.get(link.source) || 0) + link.value);
+          tagTotals.set(link.target, (tagTotals.get(link.target) || 0) + link.value);
+        });
+        const maxTotal = Math.max(...originTotals.values(), ...tagTotals.values(), 1);
+
+        function nodePositions(nodes, totals, x) {
+          const positions = new Map();
+          const gap = 12;
+          const usable = height - 40 - gap * Math.max(nodes.length - 1, 0);
+          const heights = nodes.map(node => {
+            const proportion = totals.get(node.id) / maxTotal;
+            return Math.max(8, proportion * usable / Math.max(nodes.length, 1));
+          });
+          const totalHeight = heights.reduce((sum, value) => sum + value, 0) + gap * Math.max(nodes.length - 1, 0);
+          let y = (height - totalHeight) / 2;
+          nodes.forEach((node, index) => {
+            positions.set(node.id, { x, y, height: heights[index] });
+            y += heights[index] + gap;
+          });
+          return positions;
+        }
+
+        const originPositions = nodePositions(originNodes, originTotals, 150);
+        const tagPositions = nodePositions(tagNodes, tagTotals, 610);
+        const originOffsets = new Map();
+        const tagOffsets = new Map();
+
+        links.forEach(link => {
+          const source = originPositions.get(link.source);
+          const target = tagPositions.get(link.target);
+          if (!source || !target) return;
+          const sourceOffset = originOffsets.get(link.source) || 0;
+          const targetOffset = tagOffsets.get(link.target) || 0;
+          const sourceHeight = source.height * link.value / (originTotals.get(link.source) || 1);
+          const targetHeight = target.height * link.value / (tagTotals.get(link.target) || 1);
+          const sourceY = source.y + sourceOffset + sourceHeight / 2;
+          const targetY = target.y + targetOffset + targetHeight / 2;
+          const curveOffset = Math.min(24, Math.max(10, Math.abs(targetY - sourceY) * .1));
+          const strokeWidth = Math.max(1.5, targetHeight);
+          const path = svgElement("path", {
+            d: `M ${source.x + 8} ${sourceY} C ${source.x + 150} ${sourceY + curveOffset}, ${target.x - 150} ${targetY + curveOffset}, ${target.x - 8} ${targetY}`,
+            class: "graph-sankey-link graph-interactive",
+            "stroke-width": strokeWidth,
+            "data-kind": "flow",
+            "data-key": `${link.source}\t${link.target}`,
+            "data-source": link.source,
+            "data-target": link.target,
+            "aria-label": `${link.source.slice(7)} to ${link.target.slice(4)}: ${number.format(link.value)} stories`,
+          });
+          const title = svgElement("title");
+          const sourceName = originNodes.find(node => node.id === link.source)?.name || link.source;
+          const targetName = tagNodes.find(node => node.id === link.target)?.name || link.target;
+          title.textContent = `${sourceName} to ${targetName}: ${number.format(link.value)} stories`;
+          path.append(title);
+          connectSankeyInteraction(path, {
+            kind: "flow",
+            key: `${link.source}\t${link.target}`,
+            source: link.source,
+            target: link.target,
+            origin: sourceName,
+            tag: targetName,
+            value: link.value,
+          });
+          svg.append(path);
+          originOffsets.set(link.source, sourceOffset + sourceHeight);
+          tagOffsets.set(link.target, targetOffset + targetHeight);
+        });
+
+        originNodes.forEach(node => {
+          const position = originPositions.get(node.id);
+          if (!position) return;
+          const nodeLinks = links.filter(link => link.source === node.id);
+          const group = svgElement("g", {
+            class: "graph-interactive",
+            "data-kind": "origin",
+            "data-key": node.id,
+            "aria-label": `${node.name}: ${number.format(originTotals.get(node.id) || 0)} tagged stories`,
+          });
+          const title = svgElement("title");
+          title.textContent = `${node.name}: ${number.format(originTotals.get(node.id) || 0)} tagged stories`;
+          group.append(title);
+          const rect = svgElement("rect", {
+            x: position.x - 8, y: position.y, width: 16, height: position.height,
+            rx: 5, class: "graph-node-origin",
+          });
+          group.append(rect);
+          const label = svgElement("text", {
+            x: position.x - 16, y: position.y + position.height / 2 + 4,
+            class: "graph-label", "text-anchor": "end",
+          });
+          label.textContent = node.name;
+          group.append(label);
+          connectSankeyInteraction(group, { kind: "origin", key: node.id, name: node.name, links: nodeLinks });
+          svg.append(group);
+        });
+        tagNodes.forEach(node => {
+          const position = tagPositions.get(node.id);
+          if (!position) return;
+          const nodeLinks = links.filter(link => link.target === node.id);
+          const group = svgElement("g", {
+            class: "graph-interactive",
+            "data-kind": "tag",
+            "data-key": node.id,
+            "aria-label": `${node.name}: used on ${number.format(tagTotals.get(node.id) || 0)} stories`,
+          });
+          const title = svgElement("title");
+          title.textContent = `${node.name}: used on ${number.format(tagTotals.get(node.id) || 0)} stories`;
+          group.append(title);
+          const rect = svgElement("rect", {
+            x: position.x - 8, y: position.y, width: 16, height: position.height,
+            rx: 5, class: "graph-node-tag",
+          });
+          group.append(rect);
+          const label = svgElement("text", {
+            x: position.x + 16, y: position.y + position.height / 2 + 4,
+            class: "graph-label",
+          });
+          label.textContent = node.name;
+          group.append(label);
+          connectSankeyInteraction(group, { kind: "tag", key: node.id, name: node.name, links: nodeLinks });
+          svg.append(group);
+        });
+        sankeyArea.append(svg);
+        setSankeyFocus(sankeySelection);
+      }
+
+      function setNetworkFocus(focus) {
+        const svg = networkArea.querySelector("svg");
+        if (!svg) return;
+        svg.querySelectorAll(".graph-network-node, .graph-network-edge").forEach(element => {
+          let active = true;
+          if (focus) {
+            if (focus.kind === "edge") {
+              active = element.classList.contains("graph-network-node")
+                ? element.dataset.key === focus.source || element.dataset.key === focus.target
+                : element.dataset.source === focus.source && element.dataset.target === focus.target;
+            } else {
+              active = element.classList.contains("graph-network-node")
+                ? element.dataset.key === focus.key ||
+                  Array.from(svg.querySelectorAll(".graph-network-edge"))
+                    .some(edge => edge.classList.contains("graph-active") &&
+                      (edge.dataset.source === element.dataset.key || edge.dataset.target === element.dataset.key))
+                : element.dataset.source === focus.key || element.dataset.target === focus.key;
+            }
+          }
+          element.classList.toggle("graph-muted", !active);
+          element.classList.toggle("graph-active", Boolean(focus) && active);
+          if (element.classList.contains("graph-network-node")) {
+            element.setAttribute("aria-pressed", String(Boolean(networkSelection && networkSelection.kind !== "edge" && networkSelection.key === element.dataset.key)));
+          } else {
+            element.setAttribute("aria-pressed", String(Boolean(networkSelection && networkSelection.kind === "edge" &&
+              networkSelection.source === element.dataset.source && networkSelection.target === element.dataset.target)));
+          }
+        });
+      }
+
+      function connectNetworkInteraction(element, node, links, position, svg) {
+        element.classList.add("graph-interactive");
+        element.setAttribute("tabindex", "0");
+        element.setAttribute("role", "button");
+        element.setAttribute("aria-label", `${node.name}: ${number.format(node.count)} saved stories`);
+        let dragged = false;
+        let dragOffset = { x: 0, y: 0 };
+        element.addEventListener("pointerenter", () => setNetworkFocus({ kind: "node", key: node.id }));
+        element.addEventListener("pointerleave", () => setNetworkFocus(networkSelection));
+        element.addEventListener("focus", () => setNetworkFocus({ kind: "node", key: node.id }));
+        element.addEventListener("blur", () => setNetworkFocus(networkSelection));
+        element.addEventListener("click", () => {
+          if (dragged) return;
+          networkSelection = networkSelection && networkSelection.key === node.id ? null : { key: node.id };
+          setNetworkFocus(networkSelection);
+          const status = document.getElementById("network-status");
+          if (!networkSelection) {
+            status.textContent = "Selection cleared. Select an origin to inspect its shared-tag connections.";
+            return;
+          }
+          const sharedTags = links.reduce((sum, link) => sum + link.weight, 0);
+          status.textContent = links.length
+            ? `${node.name}: ${number.format(node.count)} saved stories; connected to ${number.format(links.length)} origins through ${number.format(sharedTags)} shared tags.`
+            : `${node.name}: ${number.format(node.count)} saved stories; no other origin shares its tags.`;
+        });
+        element.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            activateSvgElement(element);
+          }
+        });
+        return {
+          beginDrag(event) {
+            dragged = false;
+            element.classList.add("graph-dragging");
+            const point = svg.createSVGPoint();
+            point.x = event.clientX;
+            point.y = event.clientY;
+            const localPoint = point.matrixTransform(svg.getScreenCTM().inverse());
+            dragOffset = { x: localPoint.x - position.x, y: localPoint.y - position.y };
+            element.setPointerCapture(event.pointerId);
+          },
+          markDragged() {
+            dragged = true;
+          },
+          positionFromPointer(event) {
+            const point = svg.createSVGPoint();
+            point.x = event.clientX;
+            point.y = event.clientY;
+            const localPoint = point.matrixTransform(svg.getScreenCTM().inverse());
+            return { x: localPoint.x - dragOffset.x, y: localPoint.y - dragOffset.y };
+          },
+          endDrag() {
+            element.classList.remove("graph-dragging");
+            setTimeout(() => { dragged = false; }, 0);
+          },
+        };
+      }
+
+      function renderNetwork() {
+        networkArea.replaceChildren();
+        const graph = data.graphs && data.graphs.network;
+        if (!graph || !graph.nodes.length) {
+          networkArea.append(makeElement("p", "empty-state", "No origin relationships are available."));
+          return;
+        }
+
+        const nodes = graph.nodes.slice(0, 40);
+        const nodeIds = new Set(nodes.map(node => node.id));
+        const edges = graph.edges.filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target));
+        const width = 760;
+        const height = 360;
+        const svg = svgElement("svg", {
+          viewBox: `0 0 ${width} ${height}`,
+          class: "graph-svg",
+          role: "group",
+          "aria-label": "Network graph of origins connected by shared tags",
+        });
+        const centerX = width / 2;
+        const centerY = height / 2;
+        const radius = Math.min(width, height) * 0.36;
+        const positions = new Map();
+        nodes.forEach((node, index) => {
+          const angle = (index / Math.max(nodes.length, 1)) * Math.PI * 2 - Math.PI / 2;
+          positions.set(node.id, {
+            x: centerX + Math.cos(angle) * radius,
+            y: centerY + Math.sin(angle) * radius,
+          });
+        });
+
+        const maxWeight = Math.max(...edges.map(edge => edge.weight), 1);
+        const edgeElements = [];
+        edges.forEach(edge => {
+          const source = positions.get(edge.source);
+          const target = positions.get(edge.target);
+          if (!source || !target) return;
+          const line = svgElement("line", {
+            x1: source.x, y1: source.y, x2: target.x, y2: target.y,
+            class: "graph-network-edge graph-interactive",
+            "stroke-width": Math.max(1, edge.weight / maxWeight * 5),
+            "data-source": edge.source,
+            "data-target": edge.target,
+            "aria-label": `${edge.source} and ${edge.target}: ${number.format(edge.weight)} shared tags`,
+            tabindex: "0",
+            role: "button",
+            "aria-pressed": "false",
+          });
+          const title = svgElement("title");
+          title.textContent = `${edge.source} and ${edge.target}: ${number.format(edge.weight)} shared tags`;
+          line.append(title);
+          const edgeFocus = { kind: "edge", source: edge.source, target: edge.target };
+          line.addEventListener("pointerenter", () => setNetworkFocus(edgeFocus));
+          line.addEventListener("pointerleave", () => setNetworkFocus(networkSelection));
+          line.addEventListener("focus", () => setNetworkFocus(edgeFocus));
+          line.addEventListener("blur", () => setNetworkFocus(networkSelection));
+          line.addEventListener("click", () => {
+            networkSelection = networkSelection && networkSelection.kind === "edge" &&
+              networkSelection.source === edge.source && networkSelection.target === edge.target
+              ? null
+              : edgeFocus;
+            setNetworkFocus(networkSelection);
+            document.getElementById("network-status").textContent = networkSelection
+              ? `${edge.source} and ${edge.target} share ${number.format(edge.weight)} tags.`
+              : "Selection cleared. Select an origin to inspect its shared-tag connections.";
+          });
+          line.addEventListener("keydown", event => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              activateSvgElement(line);
+            }
+          });
+          svg.append(line);
+          edgeElements.push({ element: line, edge });
+        });
+
+        const maxCount = Math.max(...nodes.map(node => node.count), 1);
+        nodes.forEach(node => {
+          const position = positions.get(node.id);
+          if (!position) return;
+          const radiusNode = 8 + Math.sqrt(node.count / maxCount) * 16;
+          const group = svgElement("g", {
+            class: "graph-network-node graph-draggable",
+            transform: `translate(${position.x} ${position.y})`,
+            "data-key": node.id,
+          });
+          const circle = svgElement("circle", {
+            cx: 0, cy: 0, r: radiusNode,
+            class: "graph-network-circle",
+          });
+          const title = svgElement("title");
+          title.textContent = `${node.name}: ${number.format(node.count)} saved stories`;
+          circle.append(title);
+          group.append(circle);
+          const label = svgElement("text", {
+            x: 0, y: radiusNode + 13,
+            class: "graph-network-label",
+          });
+          label.textContent = node.name;
+          group.append(label);
+          const nodeEdges = edges.filter(edge => edge.source === node.id || edge.target === node.id);
+          const interaction = connectNetworkInteraction(group, node, nodeEdges, position, svg);
+          group.addEventListener("pointerdown", event => {
+            event.preventDefault();
+            interaction.beginDrag(event);
+          });
+          group.addEventListener("pointermove", event => {
+            if (!group.hasPointerCapture(event.pointerId)) return;
+            const nextPosition = interaction.positionFromPointer(event);
+            if (Math.hypot(nextPosition.x - position.x, nextPosition.y - position.y) > 3) interaction.markDragged();
+            position.x = Math.min(width - 28, Math.max(28, nextPosition.x));
+            position.y = Math.min(height - 35, Math.max(28, nextPosition.y));
+            group.setAttribute("transform", `translate(${position.x} ${position.y})`);
+            edgeElements.forEach(({ element, edge }) => {
+              const source = positions.get(edge.source);
+              const target = positions.get(edge.target);
+              element.setAttribute("x1", source.x);
+              element.setAttribute("y1", source.y);
+              element.setAttribute("x2", target.x);
+              element.setAttribute("y2", target.y);
+            });
+          });
+          group.addEventListener("pointerup", () => interaction.endDrag());
+          group.addEventListener("pointercancel", () => interaction.endDrag());
+          svg.append(group);
+        });
+        networkArea.append(svg);
+        setNetworkFocus(networkSelection);
       }
 
       function renderChart(feeds) {
@@ -504,6 +1012,8 @@
         const feeds = visibleFeeds();
         renderChart(feeds);
         renderFeedList(feeds);
+        renderSankey();
+        renderNetwork();
       }
 
       document.querySelectorAll("[data-chart]").forEach(button => {
@@ -515,6 +1025,16 @@
       });
       search.addEventListener("input", render);
       sort.addEventListener("change", render);
+      document.getElementById("sankey-reset").addEventListener("click", () => {
+        sankeySelection = null;
+        setSankeyFocus(null);
+        document.getElementById("sankey-status").textContent = "Selection cleared. Hover or select a node or flow to inspect it.";
+      });
+      document.getElementById("network-reset").addEventListener("click", () => {
+        networkSelection = null;
+        setNetworkFocus(null);
+        document.getElementById("network-status").textContent = "Selection cleared. Select an origin to inspect its shared-tag connections.";
+      });
 
       const themeToggle = document.getElementById("theme-toggle");
       const themeLabel = document.getElementById("theme-label");

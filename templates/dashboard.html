@@ -223,15 +223,15 @@
     .legend-swatch { width: 9px; height: 9px; border-radius: 3px; }
     .legend-name { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
     .legend-count { font-variant-numeric: tabular-nums; font-weight: 650; }
-    .graph-area { min-height: 330px; padding: 8px 2px 2px; }
-    .graph-svg { display: block; width: 100%; min-height: 300px; overflow: visible; }
+    .graph-area { min-height: 430px; overflow-x: auto; padding: 12px 8px 8px; }
+    .graph-svg { display: block; width: 100%; min-width: 760px; min-height: 420px; overflow: visible; }
     .graph-node-origin { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
     .graph-node-tag { fill: #13a88a; stroke: var(--surface); stroke-width: 2; }
-    .graph-label { fill: var(--text); font-size: 11px; }
+    .graph-label { fill: var(--text); font-size: 13px; font-weight: 620; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
     .graph-sankey-link { fill: none; stroke: #7a7bd4; stroke-opacity: .34; }
     .graph-network-edge { stroke: var(--line); stroke-opacity: .82; }
     .graph-network-circle { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
-    .graph-network-label { fill: var(--text); font-size: 10px; text-anchor: middle; }
+    .graph-network-label { fill: var(--text); font-size: 12px; font-weight: 620; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
     .graph-interaction { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .graph-status { min-height: 20px; margin: 0; color: var(--muted); font-size: 12px; }
     .graph-reset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
@@ -470,6 +470,11 @@
         return element;
       }
 
+      function truncateLabel(value, maxLength) {
+        const text = String(value);
+        return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+      }
+
       function activateSvgElement(element) {
         element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
       }
@@ -544,7 +549,7 @@
           return;
         }
 
-        const originNodes = graph.nodes.filter(node => node.type === "origin").slice(0, 10);
+        const originNodes = graph.nodes.filter(node => node.type === "origin").slice(0, 8);
         const originIds = new Set(originNodes.map(node => node.id));
         const visibleLinks = graph.links.filter(link => originIds.has(link.source));
         const tagValues = new Map();
@@ -561,8 +566,8 @@
           return;
         }
 
-        const width = 760;
-        const height = 360;
+        const width = 960;
+        const height = Math.max(420, originNodes.length * 38 + 116, tagNodes.length * 38 + 116);
         const svg = svgElement("svg", {
           viewBox: `0 0 ${width} ${height}`,
           class: "graph-svg",
@@ -595,8 +600,8 @@
           return positions;
         }
 
-        const originPositions = nodePositions(originNodes, originTotals, 150);
-        const tagPositions = nodePositions(tagNodes, tagTotals, 610);
+        const originPositions = nodePositions(originNodes, originTotals, 175);
+        const tagPositions = nodePositions(tagNodes, tagTotals, 785);
         const originOffsets = new Map();
         const tagOffsets = new Map();
 
@@ -660,10 +665,13 @@
           });
           group.append(rect);
           const label = svgElement("text", {
-            x: position.x - 16, y: position.y + position.height / 2 + 4,
+            x: position.x - 18, y: position.y + position.height / 2 + 5,
             class: "graph-label", "text-anchor": "end",
           });
-          label.textContent = node.name;
+          label.textContent = truncateLabel(node.name, 24);
+          const labelTitle = svgElement("title");
+          labelTitle.textContent = node.name;
+          label.append(labelTitle);
           group.append(label);
           connectSankeyInteraction(group, { kind: "origin", key: node.id, name: node.name, links: nodeLinks });
           svg.append(group);
@@ -690,7 +698,10 @@
             x: position.x + 16, y: position.y + position.height / 2 + 4,
             class: "graph-label",
           });
-          label.textContent = node.name;
+          label.textContent = truncateLabel(node.name, 24);
+          const labelTitle = svgElement("title");
+          labelTitle.textContent = node.name;
+          label.append(labelTitle);
           group.append(label);
           connectSankeyInteraction(group, { kind: "tag", key: node.id, name: node.name, links: nodeLinks });
           svg.append(group);
@@ -796,11 +807,11 @@
           return;
         }
 
-        const nodes = graph.nodes.slice(0, 40);
+        const nodes = graph.nodes.slice(0, 24);
         const nodeIds = new Set(nodes.map(node => node.id));
         const edges = graph.edges.filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target));
-        const width = 760;
-        const height = 360;
+        const width = 960;
+        const height = 520;
         const svg = svgElement("svg", {
           viewBox: `0 0 ${width} ${height}`,
           class: "graph-svg",
@@ -809,7 +820,7 @@
         });
         const centerX = width / 2;
         const centerY = height / 2;
-        const radius = Math.min(width, height) * 0.36;
+        const radius = Math.min(width, height) * 0.38;
         const positions = new Map();
         nodes.forEach((node, index) => {
           const angle = (index / Math.max(nodes.length, 1)) * Math.PI * 2 - Math.PI / 2;
@@ -868,7 +879,7 @@
         nodes.forEach(node => {
           const position = positions.get(node.id);
           if (!position) return;
-          const radiusNode = 8 + Math.sqrt(node.count / maxCount) * 16;
+          const radiusNode = 9 + Math.sqrt(node.count / maxCount) * 13;
           const group = svgElement("g", {
             class: "graph-network-node graph-draggable",
             transform: `translate(${position.x} ${position.y})`,
@@ -882,11 +893,21 @@
           title.textContent = `${node.name}: ${number.format(node.count)} saved stories`;
           circle.append(title);
           group.append(circle);
+          const horizontalOffset = position.x < centerX - 70
+            ? -radiusNode - 10
+            : position.x > centerX + 70
+              ? radiusNode + 10
+              : 0;
           const label = svgElement("text", {
-            x: 0, y: radiusNode + 13,
+            x: horizontalOffset,
+            y: position.y < centerY - 185 ? -radiusNode - 10 : radiusNode + 14,
             class: "graph-network-label",
+            "text-anchor": horizontalOffset < 0 ? "end" : horizontalOffset > 0 ? "start" : "middle",
           });
-          label.textContent = node.name;
+          label.textContent = truncateLabel(node.name, 18);
+          const labelTitle = svgElement("title");
+          labelTitle.textContent = node.name;
+          label.append(labelTitle);
           group.append(label);
           const nodeEdges = edges.filter(edge => edge.source === node.id || edge.target === node.id);
           const interaction = connectNetworkInteraction(group, node, nodeEdges, position, svg);

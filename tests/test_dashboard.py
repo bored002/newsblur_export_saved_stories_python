@@ -93,6 +93,12 @@ class DashboardRenderingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must not be negative"):
             self.render(pandas.Series([-1], index=["Example feed"]))
 
+    def test_template_has_readable_graph_layout(self):
+        self.assertIn(".graph-svg { display: block; width: 100%; min-width: 760px;", self.template)
+        self.assertIn("const width = 960;", self.template)
+        self.assertIn("const height = 520;", self.template)
+        self.assertIn("function truncateLabel(value, maxLength)", self.template)
+
 
 if __name__ == "__main__":
     unittest.main()

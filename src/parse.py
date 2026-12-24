@@ -124,7 +124,92 @@ class Content_Parser(object):
         return False
 
   @staticmethod
-  def render_dashboard_html(template, delta_stories, total_stories, duplicate_stories, origin_distribution_df=None, updated_at=None):
+  def normalize_tags(tags):
+    if tags is None:
+      return []
+    try:
+      if pandas.isna(tags):
+        return []
+    except (TypeError, ValueError):
+      pass
+    if isinstance(tags, str):
+      if not tags.strip():
+        return []
+      return [tag.strip() for tag in tags.replace(";", ",").split(",") if tag.strip()]
+    if isinstance(tags, (list, tuple, set, frozenset)):
+      normalized = []
+      for tag in tags:
+        if tag is None:
+          continue
+        tag = str(tag).strip()
+        if tag:
+          normalized.append(tag)
+      return list(dict.fromkeys(normalized))
+    return [str(tags).strip()] if str(tags).strip() else []
+
+  @staticmethod
+  def build_graph_data(saved_stories_df=None):
+    if saved_stories_df is None:
+      return {"sankey": {"nodes": [], "links": []}, "network": {"nodes": [], "edges": []}}
+    if not isinstance(saved_stories_df, pandas.DataFrame):
+      raise TypeError("Expected pandas DataFrame for saved stories.")
+    if "origin" not in saved_stories_df.columns:
+      return {"sankey": {"nodes": [], "links": []}, "network": {"nodes": [], "edges": []}}
+
+    origin_counts = {}
+    origin_tags = {}
+    origin_tag_counts = {}
+
+    for _, row in saved_stories_df.iterrows():
+      origin = str(row["origin"]).strip() if pandas.notna(row["origin"]) else ""
+      if not origin:
+        continue
+      origin_counts[origin] = origin_counts.get(origin, 0) + 1
+      tags = set(Content_Parser.normalize_tags(row["tags"] if "tags" in saved_stories_df.columns else None))
+      origin_tags.setdefault(origin, set()).update(tags)
+      for tag in tags:
+        key = (origin, tag)
+        origin_tag_counts[key] = origin_tag_counts.get(key, 0) + 1
+
+    origin_names = sorted(origin_counts, key=lambda origin: (-origin_counts[origin], origin.casefold()))
+    tags = sorted(
+      {tag for origin in origin_names for tag in origin_tags.get(origin, set())},
+      key=str.casefold,
+    )
+    sankey_nodes = [
+      {"id": f"origin:{origin}", "name": origin, "type": "origin"}
+      for origin in origin_names
+    ] + [
+      {"id": f"tag:{tag}", "name": tag, "type": "tag"}
+      for tag in tags
+    ]
+    sankey_links = [
+      {"source": f"origin:{origin}", "target": f"tag:{tag}", "value": count}
+      for (origin, tag), count in sorted(
+        origin_tag_counts.items(),
+        key=lambda item: (-item[1], item[0][0].casefold(), item[0][1].casefold()),
+      )
+    ]
+
+    network_nodes = [
+      {"id": origin, "name": origin, "count": origin_counts[origin]}
+      for origin in origin_names
+    ]
+    network_edges = []
+    for index, origin_a in enumerate(origin_names):
+      tags_a = origin_tags.get(origin_a, set())
+      for origin_b in origin_names[index + 1:]:
+        shared_count = len(tags_a.intersection(origin_tags.get(origin_b, set())))
+        if shared_count:
+          network_edges.append({"source": origin_a, "target": origin_b, "weight": shared_count})
+
+    return {
+      "sankey": {"nodes": sankey_nodes, "links": sankey_links},
+      "network": {"nodes": network_nodes, "edges": network_edges},
+    }
+
+  @staticmethod
+  def render_dashboard_html(template, delta_stories, total_stories, duplicate_stories, origin_distribution_df=None, saved_stories_df=None, updated_at=None):
     feeds = []
     if origin_distribution_df is not None:
         if not isinstance(origin_distribution_df, pandas.Series):
@@ -156,6 +241,7 @@ class Content_Parser(object):
         "duplicates": duplicate_stories,
         "updated": updated_iso,
         "feeds": feeds,
+        "graphs": Content_Parser.build_graph_data(saved_stories_df),
     }
     serialized_data = json.dumps(dashboard_data, ensure_ascii=False, separators=(",", ":"))
     serialized_data = serialized_data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -166,7 +252,7 @@ class Content_Parser(object):
     return rendered
 
   @staticmethod
-  def update_html_dashboard(delta_stories, total_stories, duplicate_stories, origin_distribution_df=None):
+  def update_html_dashboard(delta_stories, total_stories, duplicate_stories, origin_distribution_df=None, saved_stories_df=None):
     script_dir = os.path.dirname(os.path.abspath(__file__))
     parent_dir = os.path.dirname(script_dir)
     template_path = os.path.join(parent_dir, "templates", "dashboard.html")
@@ -179,6 +265,7 @@ class Content_Parser(object):
         total_stories,
         duplicate_stories,
         origin_distribution_df,
+        saved_stories_df,
     )
     with open(html_filepath, "w", encoding="utf-8") as html_file:
         html_file.write(rendered_html)

@@ -19,6 +19,7 @@
       --accent: #5b5ce2;
       --accent-soft: #eeefff;
       --positive: #16835d;
+      --negative: #c44e61;
       --shadow: 0 12px 34px rgb(29 41 74 / 7%);
     }
 
@@ -33,6 +34,7 @@
       --accent: #a5a6ff;
       --accent-soft: #292a4b;
       --positive: #65d6a8;
+      --negative: #f28a9b;
       --shadow: 0 12px 34px rgb(0 0 0 / 18%);
     }
 
@@ -169,9 +171,12 @@
       font-size: 15px;
       font-weight: 760;
     }
+    .metric-icon[data-direction="negative"] { color: var(--negative); }
+    .metric-icon[data-direction="unchanged"] { color: var(--muted); }
     .metric-value { margin-top: 16px; font-size: 34px; font-weight: 760; letter-spacing: -.055em; line-height: 1; }
     .metric-note { margin-top: 9px; color: var(--muted); font-size: 12px; }
     .metric-note.positive { color: var(--positive); }
+    .metric-note.negative { color: var(--negative); }
 
     .panel { padding: 24px; }
     .panel + .panel { margin-top: 18px; }
@@ -223,16 +228,17 @@
     .legend-swatch { width: 9px; height: 9px; border-radius: 3px; }
     .legend-name { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
     .legend-count { font-variant-numeric: tabular-nums; font-weight: 650; }
-    .graph-area { min-height: 430px; overflow-x: auto; padding: 12px 8px 8px; }
-    .graph-svg { display: block; width: 100%; min-width: 760px; min-height: 420px; overflow: visible; }
+    .graph-area { min-height: 520px; overflow-x: auto; padding: 12px 8px 8px; }
+    .graph-svg { display: block; width: 100%; min-width: 760px; min-height: 520px; overflow: visible; }
     .graph-node-origin { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
     .graph-node-tag { fill: #13a88a; stroke: var(--surface); stroke-width: 2; }
     .graph-label { fill: var(--text); font-size: 13px; font-weight: 620; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+    .graph-column-label { fill: var(--muted); font-size: 11px; font-weight: 760; letter-spacing: .08em; text-transform: uppercase; }
     .graph-sankey-link { fill: none; stroke: #7a7bd4; stroke-opacity: .34; }
     .graph-network-edge { stroke: var(--line); stroke-opacity: .82; }
     .graph-network-circle { fill: #5b5ce2; stroke: var(--surface); stroke-width: 2; }
     .graph-network-label { fill: var(--text); font-size: 12px; font-weight: 620; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
-    .graph-interaction { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .graph-interaction { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .graph-status { min-height: 20px; margin: 0; color: var(--muted); font-size: 12px; }
     .graph-reset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--surface); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
     .graph-interactive { cursor: pointer; }
@@ -331,7 +337,7 @@
           <div class="metric-note">Stories in your collection</div>
         </article>
         <article class="card metric">
-          <div class="metric-top"><span class="metric-label">Since last export</span><span class="metric-icon" aria-hidden="true">↗</span></div>
+          <div class="metric-top"><span class="metric-label">Since last export</span><span class="metric-icon" id="delta-icon" data-direction="unchanged" aria-hidden="true">→</span></div>
           <div class="metric-value" id="delta-stories">0</div>
           <div class="metric-note" id="delta-note">Change in saved stories</div>
         </article>
@@ -438,9 +444,14 @@
       document.getElementById("duplicate-stories").textContent = number.format(data.duplicates);
       const delta = Number(data.delta);
       document.getElementById("delta-stories").textContent = `${delta > 0 ? "+" : ""}${number.format(delta)}`;
+      const deltaIcon = document.getElementById("delta-icon");
+      const direction = delta > 0 ? "positive" : delta < 0 ? "negative" : "unchanged";
+      deltaIcon.dataset.direction = direction;
+      deltaIcon.textContent = direction === "positive" ? "↗" : direction === "negative" ? "↘" : "→";
       const deltaNote = document.getElementById("delta-note");
       deltaNote.textContent = delta > 0 ? "More stories than last export" : delta < 0 ? "Fewer stories than last export" : "No change since last export";
-      if (delta > 0) deltaNote.classList.add("positive");
+      deltaNote.classList.toggle("positive", delta > 0);
+      deltaNote.classList.toggle("negative", delta < 0);
       document.getElementById("updated-at").dateTime = data.updated;
       document.getElementById("source-count").textContent = `${number.format(data.feeds.length)} feeds · Saved stories by source`;
 
@@ -567,7 +578,7 @@
         }
 
         const width = 960;
-        const height = Math.max(420, originNodes.length * 38 + 116, tagNodes.length * 38 + 116);
+        const height = 520;
         const svg = svgElement("svg", {
           viewBox: `0 0 ${width} ${height}`,
           class: "graph-svg",
@@ -604,6 +615,23 @@
         const tagPositions = nodePositions(tagNodes, tagTotals, 785);
         const originOffsets = new Map();
         const tagOffsets = new Map();
+
+        const originColumnLabel = svgElement("text", {
+          x: 175,
+          y: 34,
+          class: "graph-column-label",
+          "text-anchor": "end",
+        });
+        originColumnLabel.textContent = "Origins";
+        svg.append(originColumnLabel);
+
+        const tagColumnLabel = svgElement("text", {
+          x: 785,
+          y: 34,
+          class: "graph-column-label",
+        });
+        tagColumnLabel.textContent = "Tags";
+        svg.append(tagColumnLabel);
 
         links.forEach(link => {
           const source = originPositions.get(link.source);
@@ -668,7 +696,7 @@
             x: position.x - 18, y: position.y + position.height / 2 + 5,
             class: "graph-label", "text-anchor": "end",
           });
-          label.textContent = truncateLabel(node.name, 24);
+          label.textContent = truncateLabel(node.name, 28);
           const labelTitle = svgElement("title");
           labelTitle.textContent = node.name;
           label.append(labelTitle);
@@ -698,7 +726,7 @@
             x: position.x + 16, y: position.y + position.height / 2 + 4,
             class: "graph-label",
           });
-          label.textContent = truncateLabel(node.name, 24);
+          label.textContent = truncateLabel(node.name, 28);
           const labelTitle = svgElement("title");
           labelTitle.textContent = node.name;
           label.append(labelTitle);

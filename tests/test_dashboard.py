@@ -97,6 +97,12 @@ class DashboardRenderingTests(unittest.TestCase):
         self.assertIn(".graph-svg { display: block; width: 100%; min-width: 760px;", self.template)
         self.assertIn("const width = 960;", self.template)
         self.assertIn("const height = 520;", self.template)
+        self.assertIn('id="delta-icon"', self.template)
+        self.assertIn('direction === "positive" ? "↗"', self.template)
+        self.assertIn('direction === "negative" ? "↘"', self.template)
+        self.assertIn(': "→"', self.template)
+        self.assertIn('textContent = "Origins"', self.template)
+        self.assertIn('textContent = "Tags"', self.template)
         self.assertIn("function truncateLabel(value, maxLength)", self.template)
 
 
